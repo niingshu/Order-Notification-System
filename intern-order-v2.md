@@ -34,7 +34,7 @@ User ─────────────▶ API Gateway  │
                    └──────┬──────────────┘
                           │
              ┌────────────▼────────────────┐
-             │   ECS — Order API Service    │◀── ECR
+             │   ECS — Order API Service   │◀── ECR
              │  POST /orders               │
              │  POST /orders/{id}/ship     │
              │  GET  /orders/{id}/status   │
