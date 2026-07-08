@@ -36,7 +36,7 @@ User ─────────────▶ API Gateway  │
              ┌────────────▼────────────────┐
              │   ECS — Order API Service   │◀── ECR
              │  POST /orders               │
-             │  POST /orders/{id}/ship     │
+             │  POST /orders/{id}/ship     │  {}
              │  GET  /orders/{id}/status   │
              └───┬──────────┬──────────────┘
                  │          │
@@ -48,7 +48,7 @@ User ─────────────▶ API Gateway  │
                        └────────────────┘
                  │
           ┌──────▼──────────────┐
-          │  SQS — OrderQueue   │  + DLQ
+          │  SQS — OrderQueue   │  + DLQ SQS
           └──────┬──────────────┘
                  │
     ┌────────────▼──────────────┐
