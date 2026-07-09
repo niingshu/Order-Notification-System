@@ -29,6 +29,7 @@
 	<properties>
 		<java.version>21</java.version>
 	</properties>
+
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -62,11 +63,17 @@
 			<scope>test</scope>
 		</dependency>
 
+		<!-- add the actual AWS library you use (NO version — BOM supplies it) -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>sqs</artifactId>
+		</dependency>
 	</dependencies>
 
-	<!-- added aws sdk BOM: manages versions of AWS libraries -->
+	<!-- version lookup table ONLY - download nothing-->
 	<dependencyManagement>
 		<dependencies>
+			<!-- declare awssdk BOM: manages versions of all AWS libraries -->
 			<dependency>
 				<groupId>software.amazon.awssdk</groupId>
 				<artifactId>bom</artifactId>
