@@ -19,8 +19,8 @@ public class OrderController {
 
     //POST /orders/{id}/ship -- inherits + additional suffix
     @PostMapping("/{id}/ship")
-    public String shipOrder(@PathVariable("id") String itemId) { //dynamic variable 
-        return "Shipping Order " + itemId; //this should send a JSON message to AWS SQS 
+    public String shipOrder(@PathVariable("id") String orderId) { //dynamic variable 
+        return "Shipping Order " + orderId; //this should send a JSON message to AWS SQS 
     }
     //ResponseEntity<String> returns ResponseEntity.ok(something)
     //explicit control over status code, headers and body
