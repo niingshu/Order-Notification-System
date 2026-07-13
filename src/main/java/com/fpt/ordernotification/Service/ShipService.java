@@ -31,13 +31,13 @@ public class ShipService {
     //this done by using Jackson library
     
     //converts a plain text payload into structured JSON string and sends it 
-    public String sendShippingConfirmation(String rawMessage, String orderId) {
+    //currently have no body for ship request so simplified this first 
+    public String sendShippingConfirmation(String orderId) {
         try { 
             //create a structure key-value map for JSON 
             Map<String, String> messagePayload = Map.of(
                 "orderId", orderId,
                 "status", "SHIPPED",
-                "content", rawMessage,
                 "timestamp", String.valueOf(System.currentTimeMillis())
             );
 
