@@ -253,49 +253,89 @@ def process_order(message):
 
 ---
 
-## Lộ trình 6 tuần
+## 6-Week Roadmap
+
+> **📍 CURRENT STATUS — updated 2026-07-14**
+>
+> Legend: `[x]` done · `[~]` partial · `[ ]` not started
+>
+> **Cloud resources provisioned (via AWS Console):** IAM, Cognito, API Gateway, RDS PostgreSQL, ElastiCache Redis, SQS OrderQueue, and Secrets Manager. Everything up to — but not including — ECS/ECR exists in the console.
+>
+> **App code so far:** Spring Boot Order API scaffold (Java 21) running **locally**, 3 routes (`POST /orders` stub, `POST /orders/{id}/ship` real, `GET /orders/{id}/status` stub). `ShipService` serializes JSON → **sends a message into SQS OrderQueue** (producer side). `SqsConfig` builds the `SqsClient` bean.
+>
+> **⚠️ Cloud ↔ code gap:** the resources exist in the console, but the local app is **not wired to them yet** — `spring-boot-starter-data-jpa` and `spring-boot-starter-data-redis` are still commented out in `pom.xml`, and credentials still come from the local `~/.aws` provider chain rather than Secrets Manager / an IAM role. So the infra is up; connecting the app to it is the remaining work.
+>
+> **Not started:** ECS/ECR deploy, OrderProcessor consumer, SNS, Email Worker, Lambda PushSender, DLQ, observability.
+>
+> **You are here:** end of Week 2 infra (resources provisioned) + the producer half of Week 3 (app can push to SQS). → Next: see **"What to do next"** below.
 
 ```
-Week 1 — Auth & Entry Point
-  ├─ IAM: role, policy, least privilege
-  ├─ Cognito: User Pool, App Client, JWT
-  ├─ API Gateway: JWT Authorizer, route → ALB
-  └─ [Shopify] OAuth 2.0 flow giống JWT flow này
+Week 1 — Auth & Entry Point                              [x] provisioned in console
+  ├─ [x] IAM: role, policy, least privilege
+  ├─ [x] Cognito: User Pool, App Client, JWT
+  ├─ [x] API Gateway: JWT Authorizer, route → ALB
+  └─ [Shopify] OAuth 2.0 flow is like this JWT flow
 
-Week 2 — Core Data & Compute
-  ├─ RDS: PostgreSQL, private subnet, security group
-  ├─ ElastiCache: Redis, cache-aside pattern
-  ├─ ECS Order API: Fargate, Task Definition, ALB
-  ├─ Secrets Manager: inject DB pass vào ECS
-  └─ [Shopify] MySQL + Redis là backbone của Shopify
+Week 2 — Core Data & Compute                             [~] infra up, ECS/ECR + wiring left
+  ├─ [x] RDS: PostgreSQL, private subnet, security group   (created; JPA dep still commented, app not connected)
+  ├─ [x] ElastiCache: Redis                                (created; Redis dep still commented, cache-aside not coded)
+  ├─ [x] Secrets Manager                                   (created; app still uses local ~/.aws)
+  ├─ [ ] ECS Order API: Fargate, Task Definition, ALB      (app runs LOCAL — no Docker/ECR/ECS yet)
+  └─ [Shopify] MySQL + Redis are the backbone of Shopify
 
-Week 3 — Async Processing
-  ├─ SQS: visibility timeout, at-least-once, DLQ
-  ├─ ECS OrderProcessor Worker: consume SQS
-  ├─ Atomic SQL inventory deduct
-  ├─ Failure scenarios: hết hàng, crash, DLQ
+Week 3 — Async Processing                                [~] in progress (producer done)
+  ├─ [x] SQS: send message into OrderQueue (producer)      ✅ ShipService + SqsConfig
+  ├─ [ ] SQS: visibility timeout, at-least-once, DLQ config
+  ├─ [ ] ECS OrderProcessor Worker: consume SQS
+  ├─ [ ] Atomic SQL inventory deduct
+  ├─ [ ] Failure scenarios: out-of-stock, crash, DLQ
   └─ [Shopify] Sidekiq worker = ECS Worker + SQS
 
-Week 4 — Event Fan-out
-  ├─ SNS: topic, subscription, filter policy
-  ├─ SQS EmailQueue + ECS Email Worker + SES
-  ├─ Lambda PushSender: SNS trigger, so sánh với ECS Worker
-  ├─ Fan-out: Email fail không ảnh hưởng Push
+Week 4 — Event Fan-out                                   [ ] not started
+  ├─ [ ] SNS: topic, subscription, filter policy
+  ├─ [ ] SQS EmailQueue + ECS Email Worker + SES
+  ├─ [ ] Lambda PushSender: SNS trigger, compare vs ECS Worker
+  ├─ [ ] Fan-out: Email failure doesn't affect Push
   └─ [Shopify] Webhook system = SNS fan-out
 
-Week 5 — Resilience
-  ├─ DLQ: cấu hình, alarm, replay runbook
-  ├─ Idempotency: order API + OrderProcessor
-  ├─ ElastiCache TTL, cache invalidation
-  ├─ Visibility timeout tuning
+Week 5 — Resilience                                      [ ] not started
+  ├─ [ ] DLQ: config, alarm, replay runbook
+  ├─ [ ] Idempotency: Order API + OrderProcessor
+  ├─ [ ] ElastiCache TTL, cache invalidation
+  ├─ [ ] Visibility timeout tuning
   └─ [Shopify] Webhook retry 48h = DLQ + backoff
 
-Week 6 — Observability & End-to-end
-  ├─ X-Ray: trace qua API Gateway → ECS → SQS → SNS → Lambda
-  ├─ CloudWatch: custom metric, alarm, dashboard
-  ├─ Test: happy path, hết hàng, worker crash, DLQ alert
-  └─ [Shopify] OpenTelemetry + Datadog = X-Ray nâng cấp
+Week 6 — Observability & End-to-end                      [ ] not started
+  ├─ [ ] X-Ray: trace through API Gateway → ECS → SQS → SNS → Lambda
+  ├─ [ ] CloudWatch: custom metric, alarm, dashboard
+  ├─ [ ] Test: happy path, out-of-stock, worker crash, DLQ alert
+  └─ [Shopify] OpenTelemetry + Datadog = X-Ray leveled up
 ```
+
+---
+
+## 📌 What to do next (suggested order)
+
+The cloud infra through Week 2 is provisioned and you can already push to SQS. The gap now is **connecting the local app to that infra**, then packaging it. Suggested order:
+
+**1. Wire the app to RDS (Week 2 finish).**
+Uncomment `spring-boot-starter-data-jpa` in `pom.xml`, add the datasource config pointing at your RDS endpoint, create the schema (`users / products / orders / order_items`), and make `POST /orders` actually INSERT instead of returning the stub string.
+
+**2. Pull secrets from Secrets Manager (Week 2 finish).**
+Stop using local `~/.aws` for the DB password — read it from the Secrets Manager secret you already created. This also sets up the credential pattern you'll need once the app runs in ECS (no keys baked into the container).
+
+**3. Wire the app to ElastiCache Redis (Week 2 finish).**
+Uncomment `spring-boot-starter-data-redis`, point it at your ElastiCache endpoint, and implement cache-aside for the inventory check in `POST /orders`.
+
+**4. Dockerfile + ECR + ECS Fargate + ALB (the ECS/ECR step you haven't done).**
+Write a Dockerfile for the Spring Boot app, build and push the image to ECR, then create the Task Definition / Service / ALB. Switch credentials from `~/.aws` to an **IAM Task Role** so nothing is baked into the image.
+
+**5. OrderProcessor consumer (Week 3 finish).**
+A second service that consumes OrderQueue → atomic inventory deduct → update order status. This is the missing half of Week 3.
+
+**Then:** SNS fan-out (Week 4) → EmailQueue + Email Worker + Lambda PushSender → DLQ / idempotency (Week 5) → X-Ray / CloudWatch (Week 6).
+
+> ⚠️ Design drift to fix later: right now you enqueue at `POST /orders/{id}/ship` with status `SHIPPED`. The doc's design enqueues `{orderId}` at `POST /orders`, and the **OrderProcessor** is what deducts inventory and sets `CONFIRMED`. Re-align the flow to the Happy Path above when you build OrderProcessor.
 
 ---
 
