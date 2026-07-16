@@ -17,8 +17,6 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
-import org.hibernate.annotations.ManyToAny;
-
 @Entity
 @Table(name = "orders")
 @Getter
@@ -34,7 +32,7 @@ public class Orders {
     private UUID userId;
 
     @Column(name="status", length = 20, nullable = false)
-    private String name = "PENDING";
+    private String status = "PENDING";
 
     @Column(name="total_amount", precision = 10, scale = 2, nullable = false)
     private BigDecimal totalAmount;
