@@ -64,7 +64,8 @@
 			<scope>test</scope>
 		</dependency>
 
-		<!-- add the actual AWS library you use (NO version — BOM supplies it) -->
+		<!-- add the actual AWS library you use (NO version — BOM supplies it)
+		     Version now comes from the spring-cloud-aws BOM below. -->
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>sqs</artifactId>
@@ -103,17 +104,27 @@
 			<artifactId>junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
+
+		<!-- Add aws secret manager credentials -->
+		 <dependency>
+			<groupId>io.awspring.cloud</groupId>
+			<artifactId>spring-cloud-aws-starter-secrets-manager</artifactId>
+		</dependency>
 		
 	</dependencies>
 
-	<!-- version lookup table ONLY - download nothing-->
+	<!-- Version lookup table ONLY: listing an artifact here does not add it to the
+	     build, it only fixes WHICH version is used if something pulls it in. -->
 	<dependencyManagement>
 		<dependencies>
-			<!-- declare awssdk BOM: manages versions of all AWS libraries -->
+			<!-- Sets versions for io.awspring.cloud AND software.amazon.awssdk artifacts.
+			     Replaced the awssdk BOM (2.25.0), which would have won and pinned the SDK stale. -->
 			<dependency>
-				<groupId>software.amazon.awssdk</groupId>
-				<artifactId>bom</artifactId>
-				<version>2.25.0</version> <!-- Use latest version -->
+				<groupId>io.awspring.cloud</groupId>
+				<artifactId>spring-cloud-aws-dependencies</artifactId>
+				<!-- 3.4.x is the line targeting Spring Boot 3.5.x -->
+				<version>3.4.2</version>
+				<!-- type=pom + scope=import: merge that BOM's version list into this one -->
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
