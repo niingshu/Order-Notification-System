@@ -16,11 +16,11 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 @Entity
-@Table(name = "orders")
+@Table(name = "order_items")
 @Getter
 @Setter
 @NoArgsConstructor
-public class Orders {
+public class OrderItems {
 
     @Id 
     @GeneratedValue(strategy = GenerationType.UUID)
