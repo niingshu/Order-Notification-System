@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local API request bodies for manual curl testing ###
+order.json
