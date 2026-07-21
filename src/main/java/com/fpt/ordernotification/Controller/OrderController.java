@@ -8,24 +8,36 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.ResponseEntity;
 import com.fpt.ordernotification.Service.ShipService; //import the service layer into controller layer
+import com.fpt.ordernotification.Service.OrderService;
+import com.fpt.ordernotification.Dto.RequestOrderDto;
+import java.net.URI;
+import java.util.Map;
+import java.util.UUID;
 
 //controller for Order Notification System
 @RestController
 @RequestMapping("/orders") //for the shared base route
 public class OrderController {
-    //define the priave service variable 
+    //define the priave service variable
     private final ShipService shipService;
+    private final OrderService orderService;
 
-    //create a constructor (spring implicitly injects ShipService here)
-    public OrderController(ShipService shipService) {
+    //create a constructor (spring implicitly injects the services here)
+    public OrderController(ShipService shipService, OrderService orderService) {
         this.shipService = shipService;
+        this.orderService = orderService;
     }
-    
+
     //POST /orders -- inherits from base route
-    @PostMapping() 
-    public String createOrder() {
-        
-        return "POST: order";
+    //@RequestBody tells Spring to deserialize the JSON body into the record
+    @PostMapping()
+    public ResponseEntity<Map<String, UUID>> createOrder(@RequestBody RequestOrderDto request) {
+        UUID orderId = orderService.createOrder(request);
+
+        //201 Created + a Location header pointing at the new resource
+        return ResponseEntity
+            .created(URI.create("/orders/" + orderId))
+            .body(Map.of("orderId", orderId));
     }
 
     //POST /orders/{id}/ship -- inherits + additional suffix
