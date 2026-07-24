@@ -11,17 +11,17 @@ import software.amazon.awssdk.annotations.NotNull;
 
 //api out shape: what the client gets back for an order
 public record ResponseOrderDto (
-    @NotNull UUID id,
-    @NotNull UUID userId,
-    @NotNull String status,
-    @NotNull BigDecimal totalAmount,
+    UUID id,
+    UUID userId,
+    String status,
+    BigDecimal totalAmount,
     OffsetDateTime createdAt,
-    @NotEmpty List<Item> items
+    List<Item> items
 ) {
     //reads from the row in order_items
     public record Item(
-            @NotNull UUID productId,
-            @Positive int quantity,
+            UUID productId,
+            int quantity,
             BigDecimal unitPrice
     ) {}
 }
