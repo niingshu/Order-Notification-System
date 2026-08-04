@@ -6,38 +6,38 @@ import org.springframework.transaction.annotation.Transactional;
 //import the repositories
 import com.fpt.ordernotification.Repository.OrdersRepository;
 import com.fpt.ordernotification.Repository.OrderItemsRepository;
-import com.fpt.ordernotification.Repository.ProductsRepository;
 import com.fpt.ordernotification.Repository.UsersRepository;
 
 import com.fpt.ordernotification.Entity.Orders;
 import com.fpt.ordernotification.Entity.OrderItems;
-import com.fpt.ordernotification.Entity.Products;
 
 import com.fpt.ordernotification.Dto.RequestOrderDto;
+import com.fpt.ordernotification.Dto.ProductCacheDto;
 import com.fpt.ordernotification.Exception.InvalidOrderException;
 import com.fpt.ordernotification.Exception.ResourceNotFoundException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Service
 public class OrderService {
     //constructor injection, no @Autowired  needed
     private final OrdersRepository ordersRepository;
-    private final ProductsRepository productsRepository;
+    private final InventoryCacheService inventoryCacheService;
     private final UsersRepository usersRepository;
     private final OrderItemsRepository orderItemsRepository;
 
     //constructor injection
-    public OrderService(OrdersRepository ordersRepository, ProductsRepository productsRepository, UsersRepository usersRepository, OrderItemsRepository orderItemsRepository) {
+    //product access now goes through InventoryCacheService (cache-aside) instead of
+    //ProductsRepository directly, so the cache proxy sits between us and Postgres
+    public OrderService(OrdersRepository ordersRepository, InventoryCacheService inventoryCacheService, UsersRepository usersRepository, OrderItemsRepository orderItemsRepository) {
         this.ordersRepository = ordersRepository;
-        this.productsRepository = productsRepository;
+        this.inventoryCacheService = inventoryCacheService;
         this.usersRepository = usersRepository;
         this.orderItemsRepository = orderItemsRepository;
     }
@@ -73,24 +73,19 @@ public class OrderService {
             quantityByProduct.merge(item.productId(), item.quantity(), Integer::sum);
         }
 
-        //validate all products first (fail-fast approach)
-        //one query for the whole cart, keeping the rows so the prices are already in hand
-        //findAllById silently skips ids that do not exist, so check against what came back
-        Map<UUID, Products> productsById = productsRepository.findAllById(quantityByProduct.keySet())
-                .stream()
-                .collect(Collectors.toMap(Products::getId, Function.identity()));
-
+        //fetch each product through the cache: Redis first, Postgres only on a miss
+        //getProduct throws ResourceNotFoundException for ids that do not exist,
+        //so the separate existence check is no longer needed here
+        Map<UUID, ProductCacheDto> productsById = new HashMap<>();
         for (UUID productId : quantityByProduct.keySet()) {
-            if (!productsById.containsKey(productId)) {
-                throw new ResourceNotFoundException("Product not found with Id: " + productId);
-            }
+            productsById.put(productId, inventoryCacheService.getProduct(productId));
         }
 
         //price the order from the products table, never from the client
         //has to happen before the save because orders.total_amount is NOT NULL
         BigDecimal totalAmount = BigDecimal.ZERO;
         for (Map.Entry<UUID, Integer> line : quantityByProduct.entrySet()) {
-            BigDecimal unitPrice = productsById.get(line.getKey()).getPrice();
+            BigDecimal unitPrice = productsById.get(line.getKey()).price();
             totalAmount = totalAmount.add(unitPrice.multiply(BigDecimal.valueOf(line.getValue())));
         }
 
@@ -109,7 +104,7 @@ public class OrderService {
             orderItem.setOrderId(savedOrder.getId());
             orderItem.setProductId(line.getKey());
             orderItem.setQuantity(line.getValue());
-            orderItem.setUnitPrice(productsById.get(line.getKey()).getPrice());
+            orderItem.setUnitPrice(productsById.get(line.getKey()).price());
             orderItems.add(orderItem);
         }
         orderItemsRepository.saveAll(orderItems);
