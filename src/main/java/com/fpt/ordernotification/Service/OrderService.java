@@ -12,6 +12,8 @@ import com.fpt.ordernotification.Entity.Orders;
 import com.fpt.ordernotification.Entity.OrderItems;
 
 import com.fpt.ordernotification.Dto.RequestOrderDto;
+import com.fpt.ordernotification.Dto.ResponseOrderDto;
+import com.fpt.ordernotification.Dto.OrderStatusDto;
 import com.fpt.ordernotification.Dto.ProductCacheDto;
 import com.fpt.ordernotification.Exception.InvalidOrderException;
 import com.fpt.ordernotification.Exception.ResourceNotFoundException;
@@ -42,12 +44,16 @@ public class OrderService {
         this.orderItemsRepository = orderItemsRepository;
     }
 
-    //in production, it should return UUID type rather than void
+    //returns the full order representation, so a client never has to follow up
+    //with a GET just to see what it created
     //writes to orders AND order_items, so the whole method is one transaction:
     //if the second insert fails the first is rolled back, so no order is ever left without its lines
     @Transactional
-    public UUID createOrder(RequestOrderDto request) {
+    public ResponseOrderDto createOrder(RequestOrderDto request) {
         //validate the request shape before touching the database
+        //@Valid on the controller already rejects malformed payloads over HTTP; these
+        //checks stay because the service is also reachable from non-HTTP callers
+        //(a future SQS consumer), where no bean validation runs at all
         if (request == null || request.userId() == null) {
             throw new InvalidOrderException("userId is required.");
         }
@@ -107,8 +113,39 @@ public class OrderService {
             orderItem.setUnitPrice(productsById.get(line.getKey()).price());
             orderItems.add(orderItem);
         }
-        orderItemsRepository.saveAll(orderItems);
+        List<OrderItems> savedItems = orderItemsRepository.saveAll(orderItems);
 
-        return savedOrder.getId();
+        //build the response from what we already have in hand -- no re-read of the
+        //order or its lines, so returning the full shape costs no extra queries
+        List<ResponseOrderDto.Item> responseItems = new ArrayList<>(savedItems.size());
+        for (OrderItems savedItem : savedItems) {
+            responseItems.add(new ResponseOrderDto.Item(
+                    savedItem.getProductId(),
+                    savedItem.getQuantity(),
+                    savedItem.getUnitPrice()));
+        }
+
+        return new ResponseOrderDto(
+                savedOrder.getId(),
+                savedOrder.getUserId(),
+                savedOrder.getStatus(),
+                savedOrder.getTotalAmount(),
+                savedOrder.getCreatedAt(),
+                responseItems);
+    }
+
+    //read-only: no dirty-checking or flush on the way out
+    @Transactional(readOnly = true)
+    public OrderStatusDto getOrderStatus(UUID orderId) {
+        if (orderId == null) {
+            throw new InvalidOrderException("orderId is required.");
+        }
+
+        //throw rather than defaulting to an "UNKNOWN" status -- a 200 for an order
+        //that does not exist leaves a polling client waiting on it forever
+        Orders order = ordersRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with Id: " + orderId));
+
+        return new OrderStatusDto(order.getId(), order.getStatus(), order.getUpdatedAt());
     }
 }
