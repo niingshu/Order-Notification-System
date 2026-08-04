@@ -12,6 +12,9 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
 
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -36,9 +39,15 @@ public class Orders {
     @Column(name="total_amount", precision = 10, scale = 2, nullable = false)
     private BigDecimal totalAmount;
 
+    //both timestamps are written by the database (DEFAULT on insert, the
+    //trg_orders_updated_at trigger on update), so Hibernate has no value for them
+    //in memory after a save. @Generated tells it to read the column back, which is
+    //what keeps createdAt/updatedAt from being null in the API response.
+    @Generated(event = EventType.INSERT)
     @Column(name = "created_at", insertable = false, updatable = false)
     private OffsetDateTime createdAt;
 
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
     @Column(name = "updated_at", insertable = false, updatable = false)
     private OffsetDateTime updatedAt;
 
