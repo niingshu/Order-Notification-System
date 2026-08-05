@@ -1,0 +1,51 @@
+### Docker ###
+.docker/
+docker-compose.override.yml
+*.dockerprod
+.env
+
+### Version Control ###
+.git/
+.gitignore
+.gitattributes
+
+### Not needed in the build context ###
+# The build runs on the maven: image, so the wrapper never gets used
+.mvn/
+mvnw
+mvnw.cmd
+Dockerfile
+.dockerignore
+*.md
+
+### Build Outputs ###
+# Maven target directory
+target/
+*.jar
+*.war
+
+# Gradle build directory
+build/
+.gradle/
+
+### IDEs and Local System Files ###
+# IntelliJ IDEA
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+
+# Eclipse
+.metadata/
+.classpath
+.project
+.settings/
+bin/
+
+# VS Code
+.vscode/
+
+# Local system files
+.DS_Store
+Thumbs.db
