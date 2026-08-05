@@ -1,5 +1,5 @@
 # --- Stage 1: Build the application ---
-FROM maven:3.9-eclipse-temurin-21 AS builder
+FROM public.ecr.aws/docker/library/eclipse-temurin:21-jre-alpine
 WORKDIR /build
 
 # Cache dependencies by copying pom.xml first
