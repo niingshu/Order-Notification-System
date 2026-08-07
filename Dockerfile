@@ -1,5 +1,5 @@
 # --- Stage 1: Build the application ---
-FROM public.ecr.aws/docker/library/eclipse-temurin:21-jre-alpine
+FROM public.ecr.aws/docker/library/maven:3.9-eclipse-temurin-21 AS builder
 WORKDIR /build
 
 # Cache dependencies by copying pom.xml first
@@ -11,7 +11,7 @@ COPY src ./src
 RUN mvn clean package -DskipTests
 
 # --- Stage 2: Create the secure, lightweight runtime ---
-FROM eclipse-temurin:21-jre-alpine
+FROM public.ecr.aws/docker/library/eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
 # Create a non-root system user for security. Kept above the COPY so a code change
