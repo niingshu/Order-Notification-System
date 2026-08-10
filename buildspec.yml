@@ -1,0 +1,40 @@
+version: 0.2
+
+# No install phase and no runtime-versions on purpose: Maven never runs on the
+# CodeBuild host. It runs inside the maven:3.9-eclipse-temurin-21 builder stage of
+# the Dockerfile, so the host only has to provide a Docker daemon (which is what
+# the project's privileged mode is for).
+
+env:
+  variables:
+    AWS_REGION: ap-northeast-1
+    # docker login takes the registry host on its own...
+    ECR_REGISTRY: 246168591341.dkr.ecr.ap-northeast-1.amazonaws.com
+    # ...while docker build -t needs registry + repository. Two separate values.
+    IMAGE_URI: 246168591341.dkr.ecr.ap-northeast-1.amazonaws.com/order-notification-system-route
+
+phases:
+  pre_build:
+    commands:
+      - echo "Logging in to ECR in $AWS_REGION"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+  build:
+    commands:
+      # CODEBUILD_RESOLVED_SOURCE_VERSION is the full commit SHA. It is injected into
+      # every phase, so it is used inline rather than assigned to a shell variable -
+      # shell state does not survive between phases.
+      - echo "Building $IMAGE_URI:$CODEBUILD_RESOLVED_SOURCE_VERSION"
+      - docker build -t "$IMAGE_URI:$CODEBUILD_RESOLVED_SOURCE_VERSION" -t "$IMAGE_URI:latest" .
+
+  post_build:
+    commands:
+      # post_build runs even when build fails, so without this guard a failed build
+      # would push nothing and still report success.
+      - if [ "$CODEBUILD_BUILD_SUCCEEDING" = "0" ]; then echo "Build phase failed - not pushing"; exit 1; fi
+      # The SHA tag is the one ECS task definitions should reference: it says exactly
+      # which commit is running and makes a rollback unambiguous. :latest is a
+      # convenience pointer only.
+      - docker push "$IMAGE_URI:$CODEBUILD_RESOLVED_SOURCE_VERSION"
+      - docker push "$IMAGE_URI:latest"
+      - echo "Pushed $IMAGE_URI:$CODEBUILD_RESOLVED_SOURCE_VERSION"
