@@ -255,32 +255,38 @@ def process_order(message):
 
 ## 6-Week Roadmap
 
-> **📍 CURRENT STATUS — updated 2026-07-14**
+> **📍 CURRENT STATUS — updated 2026-08-10**
 >
 > Legend: `[x]` done · `[~]` partial · `[ ]` not started
 >
-> **Cloud resources provisioned (via AWS Console):** IAM, Cognito, API Gateway, RDS PostgreSQL, ElastiCache Redis, SQS OrderQueue, and Secrets Manager. Everything up to — but not including — ECS/ECR exists in the console.
+> **The Order API is deployed and healthy on ECS Fargate.** `order-api-service` in cluster `order-notification-system` runs task definition `order-api:3` behind the internal ALB `order-system-alb`, and its target passes the `/actuator/health/readiness` check — which means Spring is up *and* the RDS connection is live. `desiredCount` is 1.
 >
-> **App code so far:** Spring Boot Order API scaffold (Java 21) running **locally**, 3 routes (`POST /orders` stub, `POST /orders/{id}/ship` real, `GET /orders/{id}/status` stub). `ShipService` serializes JSON → **sends a message into SQS OrderQueue** (producer side). `SqsConfig` builds the `SqsClient` bean.
+> **The build pipeline works end to end:** CodeCommit → CodeBuild (`buildspec.yml`) → ECR `order-notification-system-route`, tagged with both the commit SHA and `latest`. The task definition pins the image by **digest**, so every rebuild needs a new task definition revision.
 >
-> **⚠️ Cloud ↔ code gap:** the resources exist in the console, but the local app is **not wired to them yet** — `spring-boot-starter-data-jpa` and `spring-boot-starter-data-redis` are still commented out in `pom.xml`, and credentials still come from the local `~/.aws` provider chain rather than Secrets Manager / an IAM role. So the infra is up; connecting the app to it is the remaining work.
+> **App code:** Spring Boot (Java 21) with JPA, Flyway (`V1__Order_System.sql`), Redis cache-aside (`InventoryCacheService`), DTOs, and a global exception handler. It reads the RDS password from **Secrets Manager at bootstrap via the task role** — no keys in the image, no `~/.aws` in the container. `ShipService` still only *produces* to SQS.
 >
-> **Not started:** ECS/ECR deploy, OrderProcessor consumer, SNS, Email Worker, Lambda PushSender, DLQ, observability.
+> **⚠️ Nothing outside the VPC can reach the API yet.** The ALB is `internal` and API Gateway is still a **REST API (v1)**, whose VPC Link can only front an NLB — it cannot target an ALB. The v2 VPC Link `fnrzka` already exists and is AVAILABLE; the missing piece is an **HTTP API with a Cognito JWT authorizer** pointed at it. Until then, test with `curl` from the bastion.
 >
-> **You are here:** end of Week 2 infra (resources provisioned) + the producer half of Week 3 (app can push to SQS). → Next: see **"What to do next"** below.
+> **⚠️ Known deviations** (deliberate, see the memo below the roadmap): the `priv_*` subnets all share one route table with an IGW route, so they are not truly private — tasks run with `assignPublicIp=ENABLED` and egress `443 → 0.0.0.0/0`. RDS is still `PubliclyAccessible`. Laptop dev and the deployed app share one database.
+>
+> **Not started:** OrderProcessor consumer, SNS, Email Worker, Lambda PushSender, DLQ, observability.
+>
+> **You are here:** Week 2 complete. → Next: the HTTP API to make the deployment reachable, then the OrderProcessor consumer to finish Week 3.
 
 ```
-Week 1 — Auth & Entry Point                              [x] provisioned in console
-  ├─ [x] IAM: role, policy, least privilege
+Week 1 — Auth & Entry Point                              [~] JWT path not wired to the ALB yet
+  ├─ [x] IAM: role, policy, least privilege                (+ ecs-task-execution, ecs-orderapi-sqs-task)
   ├─ [x] Cognito: User Pool, App Client, JWT
-  ├─ [x] API Gateway: JWT Authorizer, route → ALB
+  ├─ [~] API Gateway: JWT Authorizer, route → ALB          (REST API v1 CANNOT reach an internal ALB —
+  │                                                         needs an HTTP API v2 + VPC Link fnrzka)
   └─ [Shopify] OAuth 2.0 flow is like this JWT flow
 
-Week 2 — Core Data & Compute                             [~] infra up, ECS/ECR + wiring left
-  ├─ [x] RDS: PostgreSQL, private subnet, security group   (created; JPA dep still commented, app not connected)
-  ├─ [x] ElastiCache: Redis                                (created; Redis dep still commented, cache-aside not coded)
-  ├─ [x] Secrets Manager                                   (created; app still uses local ~/.aws)
-  ├─ [ ] ECS Order API: Fargate, Task Definition, ALB      (app runs LOCAL — no Docker/ECR/ECS yet)
+Week 2 — Core Data & Compute                             [x] complete — API deployed and healthy
+  ├─ [x] RDS: PostgreSQL, private subnet, security group   (JPA + Flyway V1, task reaches it via sgp-app1)
+  ├─ [x] ElastiCache: Redis                                (cache-aside in InventoryCacheService)
+  ├─ [x] Secrets Manager                                   (spring.config.import at bootstrap, task role)
+  ├─ [x] ECS Order API: Fargate, Task Definition, ALB      (order-api:3 · internal ALB · target healthy)
+  ├─ [x] Docker + CodeBuild + ECR                          (multi-stage build, digest-pinned image)
   └─ [Shopify] MySQL + Redis are the backbone of Shopify
 
 Week 3 — Async Processing                                [~] in progress (producer done)
@@ -316,26 +322,26 @@ Week 6 — Observability & End-to-end                      [ ] not started
 
 ## 📌 What to do next (suggested order)
 
-The cloud infra through Week 2 is provisioned and you can already push to SQS. The gap now is **connecting the local app to that infra**, then packaging it. Suggested order:
+The Order API is deployed and healthy on ECS, but only reachable from inside the VPC. Suggested order:
 
-**1. Wire the app to RDS (Week 2 finish).**
-Uncomment `spring-boot-starter-data-jpa` in `pom.xml`, add the datasource config pointing at your RDS endpoint, create the schema (`users / products / orders / order_items`), and make `POST /orders` actually INSERT instead of returning the stub string.
+**1. HTTP API + JWT authorizer (Week 1 finish).**
+Create an **HTTP API (v2)** — not another REST API — with a JWT authorizer (issuer `https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_mISvPDuwS`, audience the app client id) and a private integration through VPC Link `fnrzka` to the internal ALB. This is what finally makes the deployment reachable. Delete the old REST API afterwards. Don't route `/actuator/**` through it.
 
-**2. Pull secrets from Secrets Manager (Week 2 finish).**
-Stop using local `~/.aws` for the DB password — read it from the Secrets Manager secret you already created. This also sets up the credential pattern you'll need once the app runs in ECS (no keys baked into the container).
+**2. OrderProcessor consumer (Week 3 finish).**
+The missing half of Week 3: consume OrderQueue → atomic inventory deduct → update order status → publish SNS. Ship it as the **same image with a `worker` Spring profile**, not a separate repo — it needs the existing entities and repositories. No ALB, no target group; give it its own task role with `ReceiveMessage`/`DeleteMessage` instead of `SendMessage`.
 
-**3. Wire the app to ElastiCache Redis (Week 2 finish).**
-Uncomment `spring-boot-starter-data-redis`, point it at your ElastiCache endpoint, and implement cache-aside for the inventory check in `POST /orders`.
-
-**4. Dockerfile + ECR + ECS Fargate + ALB (the ECS/ECR step you haven't done).**
-Write a Dockerfile for the Spring Boot app, build and push the image to ECR, then create the Task Definition / Service / ALB. Switch credentials from `~/.aws` to an **IAM Task Role** so nothing is baked into the image.
-
-**5. OrderProcessor consumer (Week 3 finish).**
-A second service that consumes OrderQueue → atomic inventory deduct → update order status. This is the missing half of Week 3.
+**3. Realign the enqueue point (do it with step 2).**
+See the drift note below — decide the message contract before writing the consumer, not after.
 
 **Then:** SNS fan-out (Week 4) → EmailQueue + Email Worker + Lambda PushSender → DLQ / idempotency (Week 5) → X-Ray / CloudWatch (Week 6).
 
 > ⚠️ Design drift to fix later: right now you enqueue at `POST /orders/{id}/ship` with status `SHIPPED`. The doc's design enqueues `{orderId}` at `POST /orders`, and the **OrderProcessor** is what deducts inventory and sets `CONFIRMED`. Re-align the flow to the Happy Path above when you build OrderProcessor.
+
+> 🔧 **Deferred infrastructure work** (deliberate choices, not oversights):
+> - **The `priv_*` subnets aren't private.** All seven subnets share one route table with a `0.0.0.0/0 → IGW` route, so the tiering is enforced by security groups alone. Tasks therefore need `assignPublicIp=ENABLED` and `sgp-app1` has egress `443 → 0.0.0.0/0` for ECR, S3, CloudWatch Logs, Secrets Manager, and SQS. The tight fix is interface VPC endpoints (≈$100/mo) or a NAT Gateway (≈$40/mo); scoping to ECR's IPs is not possible — there is no managed prefix list for it and the addresses rotate.
+> - **RDS is `PubliclyAccessible: true`**, reachable from a laptop IP allowlist. Can be turned off now that ECS reaches it privately.
+> - **One database for dev and deployed.** This is why a dev-only Flyway location broke the container; seed data now lives in `scripts/seed-dev.sql` and is run by hand. A second database on the same instance would remove the hazard for free.
+> - **`desiredCount` is 1.** Raise to 2 for genuine multi-AZ redundancy and to exercise rolling deploys.
 
 ---
 
