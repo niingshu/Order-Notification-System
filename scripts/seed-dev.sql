@@ -1,11 +1,15 @@
--- Dev-only seed data. Loaded ONLY when the "dev" profile is active,
--- because application-dev.properties is what adds classpath:db/seed to
--- spring.flyway.locations. Never runs in a plain (or production) startup.
+-- Dev-only seed data. Run by hand against your dev database; it is NOT a Flyway
+-- migration and is not on the application classpath.
 --
--- R__ = repeatable migration: no version number, always applied after every
--- versioned migration, and re-applied whenever this file's checksum changes.
--- That means it can run more than once, so every statement must be idempotent
--- -- hence ON CONFLICT DO NOTHING on each insert.
+-- This used to live at db/seed/R__seed_dev_data.sql, layered onto
+-- spring.flyway.locations by the dev profile. That wrote a "seed dev data" row
+-- into flyway_schema_history, and because the deployed app runs without the
+-- seed location, Flyway found a receipt it could not resolve and refused to
+-- start. Seed data is per-environment; flyway_schema_history is shared. Keeping
+-- them apart is the whole point of this file living here.
+--
+-- Every statement stays idempotent (ON CONFLICT DO NOTHING) so it is safe to
+-- re-run.
 --
 -- The ids are hardcoded so request bodies stay copy-pasteable between runs
 -- instead of having to fish freshly generated UUIDs out of pgAdmin each time.
