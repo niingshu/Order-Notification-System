@@ -39,10 +39,8 @@ public class Orders {
     @Column(name="total_amount", precision = 10, scale = 2, nullable = false)
     private BigDecimal totalAmount;
 
-    //both timestamps are written by the database (DEFAULT on insert, the
-    //trg_orders_updated_at trigger on update), so Hibernate has no value for them
-    //in memory after a save. @Generated tells it to read the column back, which is
-    //what keeps createdAt/updatedAt from being null in the API response.
+    //both timestamps are written by the database (DEFAULT on insert, trg_orders_updated_at
+    //on update), so @Generated reads them back -- without it they are null in the response
     @Generated(event = EventType.INSERT)
     @Column(name = "created_at", insertable = false, updatable = false)
     private OffsetDateTime createdAt;

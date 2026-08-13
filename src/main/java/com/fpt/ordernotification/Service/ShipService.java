@@ -1,6 +1,5 @@
-//business logic (build + send the message)
-//build the shipping-confirmation payload and call sqsclient.sendmessage()
-//injects the sqsclient
+//Business logic for POST /orders/{id}/ship: build the shipping-confirmation payload
+//and send it to the shipping queue via SqsClient.
 package com.fpt.ordernotification.Service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -26,12 +25,8 @@ public class ShipService {
         this.objectMapper = new ObjectMapper();
     }
 
-    //to send message as JSON, 
-    //must serialize the Java string into JSON before passing it into sendMessage()
-    //this done by using Jackson library
-    
-    //converts a plain text payload into structured JSON string and sends it 
-    //currently have no body for ship request so simplified this first 
+    //SQS bodies are plain strings, so Jackson serializes the payload map to JSON first.
+    //The /ship route has no request body yet, so the payload is built from the orderId alone.
     public String sendShippingConfirmation(String orderId) {
         try { 
             //create a structure key-value map for JSON 

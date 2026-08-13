@@ -1,5 +1,5 @@
-// this is where we configure the SqsClient bean -- infra setup
-//create the configureation bean
+// Infra setup: defines the single SqsClient bean shared by every producer.
+// Region comes from aws.region, defaulting to ap-northeast-1.
 package com.fpt.ordernotification.Config;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -16,10 +16,10 @@ public class SqsConfig {
 
     @Bean
     public SqsClient sqsClient() {
-        //automatically uses DefaultCredentialsProvider, it finds credentials <- this is generated in .build()
-        return SqsClient.builder() 
+        //.build() attaches DefaultCredentialsProvider, which resolves credentials from env
+        //vars, system properties, or the ECS task role -- so no keys are ever held in code.
+        return SqsClient.builder()
                 .region(Region.of(region))
-                //via env variables, system properties, or IAM roles.
                 .build();
     }
 }

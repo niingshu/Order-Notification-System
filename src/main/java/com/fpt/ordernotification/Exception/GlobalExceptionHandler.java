@@ -31,9 +31,8 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
-    //thrown when @Valid rejects the request body
-    //without this the response is Spring's default error body, which does not match
-    //the ProblemDetail shape the rest of the API returns
+    //thrown when @Valid rejects the request body; without this handler the response is
+    //Spring's default error body, breaking the ProblemDetail shape used everywhere else
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidationFailure(MethodArgumentNotValidException ex) {
         //field -> message, so the client is told exactly which part of the payload failed

@@ -34,9 +34,8 @@ public class OrderService {
     private final UsersRepository usersRepository;
     private final OrderItemsRepository orderItemsRepository;
 
-    //constructor injection
-    //product access now goes through InventoryCacheService (cache-aside) instead of
-    //ProductsRepository directly, so the cache proxy sits between us and Postgres
+    //product access goes through InventoryCacheService (cache-aside) rather than
+    //ProductsRepository, so the cache proxy sits between this service and Postgres
     public OrderService(OrdersRepository ordersRepository, InventoryCacheService inventoryCacheService, UsersRepository usersRepository, OrderItemsRepository orderItemsRepository) {
         this.ordersRepository = ordersRepository;
         this.inventoryCacheService = inventoryCacheService;
@@ -44,16 +43,12 @@ public class OrderService {
         this.orderItemsRepository = orderItemsRepository;
     }
 
-    //returns the full order representation, so a client never has to follow up
-    //with a GET just to see what it created
-    //writes to orders AND order_items, so the whole method is one transaction:
-    //if the second insert fails the first is rolled back, so no order is ever left without its lines
+    //returns the full order, so a client never needs a follow-up GET to see what it created.
+    //orders AND order_items in one transaction: no order is ever left without its lines
     @Transactional
     public ResponseOrderDto createOrder(RequestOrderDto request) {
-        //validate the request shape before touching the database
-        //@Valid on the controller already rejects malformed payloads over HTTP; these
-        //checks stay because the service is also reachable from non-HTTP callers
-        //(a future SQS consumer), where no bean validation runs at all
+        //@Valid on the controller already rejects malformed payloads over HTTP; these checks stay
+        //because the service is also reachable from non-HTTP callers, where no bean validation runs
         if (request == null || request.userId() == null) {
             throw new InvalidOrderException("userId is required.");
         }
@@ -79,9 +74,8 @@ public class OrderService {
             quantityByProduct.merge(item.productId(), item.quantity(), Integer::sum);
         }
 
-        //fetch each product through the cache: Redis first, Postgres only on a miss
-        //getProduct throws ResourceNotFoundException for ids that do not exist,
-        //so the separate existence check is no longer needed here
+        //fetch each product through the cache: Redis first, Postgres only on a miss.
+        //getProduct throws for ids that do not exist, so no separate existence check is needed
         Map<UUID, ProductCacheDto> productsById = new HashMap<>();
         for (UUID productId : quantityByProduct.keySet()) {
             productsById.put(productId, inventoryCacheService.getProduct(productId));
