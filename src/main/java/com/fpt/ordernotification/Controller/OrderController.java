@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.ResponseEntity;
 import com.fpt.ordernotification.Service.ShipService; //import the service layer into controller layer
 import com.fpt.ordernotification.Service.OrderService;
+import com.fpt.ordernotification.Service.OrderQueueProducer;
 import com.fpt.ordernotification.Dto.RequestOrderDto;
 import com.fpt.ordernotification.Dto.ResponseOrderDto;
 import com.fpt.ordernotification.Dto.OrderStatusDto;
@@ -23,25 +24,31 @@ public class OrderController {
     //define the priave service variable
     private final ShipService shipService;
     private final OrderService orderService;
+    //injected here, not into OrderService, so the enqueue can happen after the commit
+    private final OrderQueueProducer orderQueueProducer;
 
     //create a constructor (spring implicitly injects the services here)
-    public OrderController(ShipService shipService, OrderService orderService) {
+    public OrderController(ShipService shipService, OrderService orderService, OrderQueueProducer orderQueueProducer) {
         this.shipService = shipService;
         this.orderService = orderService;
+        this.orderQueueProducer = orderQueueProducer;
     }
 
-    //POST /orders -- inherits from base route
-    //@RequestBody tells Spring to deserialize the JSON body into the record
-    //@Valid is what actually runs the constraints declared on RequestOrderDto;
-    //without it the annotations are inert and bad payloads reach the service
+    //POST /orders -- @RequestBody deserializes the JSON body into the record, and @Valid is
+    //what runs RequestOrderDto's constraints; without it they are inert and bad payloads pass
     @PostMapping()
     public ResponseEntity<ResponseOrderDto> createOrder(@Valid @RequestBody RequestOrderDto request) {
         ResponseOrderDto created = orderService.createOrder(request);
 
-        //201 Created + a Location header pointing at the new resource
-        //body is the full order, so the client does not need a follow-up GET
+        //after the commit, never inside it: a rollback would leave a message pointing at
+        //an order that never existed. if this throws, the order is left PENDING
+        orderQueueProducer.enqueue(created.id());
+
+        //202, not 201: the row exists but stock is untouched, so status is still provisional.
+        //Location points at /status, where the outcome shows up -- there is no GET /orders/{id}.
         return ResponseEntity
-            .created(URI.create("/orders/" + created.id()))
+            .accepted()
+            .location(URI.create("/orders/" + created.id() + "/status"))
             .body(created);
     }
 
@@ -51,15 +58,11 @@ public class OrderController {
         return ResponseEntity.ok(
             shipService.sendShippingConfirmation(orderId));
     }
-    //ResponseEntity<String> returns ResponseEntity.ok(something)
-    //explicit control over status code, headers and body
-    //preferred once the endpoint does real work and needs to return different status
+    //ResponseEntity gives explicit control over status code, headers and body -- preferred
+    //once an endpoint does real work and can return more than one status
 
-    //GET /orders/{id}/status
-    //typed as UUID, not String: Spring rejects a malformed id at the boundary with
-    //a 400 instead of letting it travel down into the service
-    //no ResponseEntity wrapper -- success is always 200, and the 404 for an unknown
-    //order comes from GlobalExceptionHandler
+    //GET /orders/{id}/status -- typed as UUID so Spring rejects a malformed id at the
+    //boundary with a 400; success is always 200, and the 404 comes from GlobalExceptionHandler
     @GetMapping("/{id}/status")
     public OrderStatusDto getShippingStatus(@PathVariable("id") UUID orderId) {
         return orderService.getOrderStatus(orderId);
