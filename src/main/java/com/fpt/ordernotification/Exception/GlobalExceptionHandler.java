@@ -56,14 +56,4 @@ public class GlobalExceptionHandler {
         problem.setTitle("Invalid Parameter");
         return problem;
     }
-
-    //409, not 400: the request is well-formed, the stock level is what refuses it.
-    //unused today -- only the worker throws this, and OrderQueueListener catches it
-    @ExceptionHandler(InsufficientStockException.class)
-    public ProblemDetail handleInsufficientStock(InsufficientStockException ex) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
-        problem.setTitle("Insufficient Stock");
-        return problem;
-    }
-    
 }
