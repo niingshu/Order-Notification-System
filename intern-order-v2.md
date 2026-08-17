@@ -255,7 +255,7 @@ def process_order(message):
 
 ## 6-Week Roadmap
 
-> **📍 CURRENT STATUS — updated 2026-08-10**
+> **📍 CURRENT STATUS — updated 2026-08-17**
 >
 > Legend: `[x]` done · `[~]` partial · `[ ]` not started
 >
@@ -263,15 +263,26 @@ def process_order(message):
 >
 > **The build pipeline works end to end:** CodeCommit → CodeBuild (`buildspec.yml`) → ECR `order-notification-system-route`, tagged with both the commit SHA and `latest`. The task definition pins the image by **digest**, so every rebuild needs a new task definition revision.
 >
-> **App code:** Spring Boot (Java 21) with JPA, Flyway (`V1__Order_System.sql`), Redis cache-aside (`InventoryCacheService`), DTOs, and a global exception handler. It reads the RDS password from **Secrets Manager at bootstrap via the task role** — no keys in the image, no `~/.aws` in the container. `ShipService` still only *produces* to SQS.
+> **✅ The design drift is fixed.** `POST /orders` now enqueues `{orderId}` to `Order-Queue` after the commit and returns **202 Accepted** with a `Location` header pointing at `/orders/{id}/status`. This matches the Happy Path above. `ShipService` → `Order-Shipping-Queue` is now a **vestige** of the old flow: nothing consumes it, and it should be deleted once `/ship` is re-modelled as a status transition.
 >
-> **⚠️ Nothing outside the VPC can reach the API yet.** The ALB is `internal` and API Gateway is still a **REST API (v1)**, whose VPC Link can only front an NLB — it cannot target an ALB. The v2 VPC Link `fnrzka` already exists and is AVAILABLE; the missing piece is an **HTTP API with a Cognito JWT authorizer** pointed at it. Until then, test with `curl` from the bastion.
+> **✅ The OrderProcessor is written and compiles — but has never been run.** `OrderQueueListener` (`@Profile("worker")`) → `OrderProcessorService`, with the real concurrency work done:
+> - `findByIdForUpdate` — `SELECT … FOR UPDATE`, so two workers racing the same order serialise
+> - a `PENDING` status guard — the idempotency check that makes at-least-once redelivery safe
+> - `deductStock` — `UPDATE … WHERE stock >= :qty`, atomic check-and-deduct, `0 rows` = out of stock
+> - `markFailed` in its **own** transaction, because `processOrder`'s has already rolled back
+> - `InsufficientStockException` is caught in the listener (settled outcome → delete the message); everything else propagates (delivery failure → redeliver → DLQ)
+>
+> **✅ SQS resilience config is live.** `Order-Queue` has `VisibilityTimeout: 60` and a redrive policy to **`OrderDLQ` at `maxReceiveCount: 3`**. There is no alarm on it yet, so a poisoned message lands there silently.
+>
+> **⚠️ Nothing outside the VPC can reach the API yet.** The ALB is `internal` and API Gateway is still a **REST API (v1)** (`08pkx6nsce`), whose VPC Link can only front an NLB — it cannot target an ALB. The v2 VPC Link `fnrzka` exists and is AVAILABLE but is wired to nothing; the missing piece is an **HTTP API with a Cognito JWT authorizer** pointed at it. Until then, test with `curl` from the bastion.
 >
 > **⚠️ Known deviations** (deliberate, see the memo below the roadmap): the `priv_*` subnets all share one route table with an IGW route, so they are not truly private — tasks run with `assignPublicIp=ENABLED` and egress `443 → 0.0.0.0/0`. RDS is still `PubliclyAccessible`. Laptop dev and the deployed app share one database.
 >
-> **Not started:** OrderProcessor consumer, SNS, Email Worker, Lambda PushSender, DLQ, observability.
+> **Not deployed:** there is no `order-processor` ECS service and no worker task definition — only `order-api:2` and `order-api:3` exist, and the only task role is `ecs-orderapi-sqs-task` (which grants `SendMessage`, not `ReceiveMessage`).
 >
-> **You are here:** Week 2 complete. → Next: the HTTP API to make the deployment reachable, then the OrderProcessor consumer to finish Week 3.
+> **Not started at all:** SNS topic (0 topics exist), Lambda PushSender (0 functions exist), EmailQueue, Email Worker, SES, idempotency key, cache invalidation from the worker, CloudWatch alarms/dashboard, X-Ray.
+>
+> **You are here:** Week 2 complete, Week 3 code-complete but unproven and undeployed. → See [`schedule.md`](./schedule.md) for the 5-Day Finish Plan.
 
 ```
 Week 1 — Auth & Entry Point                              [~] JWT path not wired to the ALB yet
@@ -289,12 +300,13 @@ Week 2 — Core Data & Compute                             [x] complete — API 
   ├─ [x] Docker + CodeBuild + ECR                          (multi-stage build, digest-pinned image)
   └─ [Shopify] MySQL + Redis are the backbone of Shopify
 
-Week 3 — Async Processing                                [~] in progress (producer done)
-  ├─ [x] SQS: send message into OrderQueue (producer)      ✅ ShipService + SqsConfig
-  ├─ [ ] SQS: visibility timeout, at-least-once, DLQ config
-  ├─ [ ] ECS OrderProcessor Worker: consume SQS
-  ├─ [ ] Atomic SQL inventory deduct
-  ├─ [ ] Failure scenarios: out-of-stock, crash, DLQ
+Week 3 — Async Processing                                [~] code complete, never run, not deployed
+  ├─ [x] SQS: send message into OrderQueue (producer)      OrderQueueProducer, called from POST /orders
+  ├─ [x] SQS: visibility timeout, at-least-once, DLQ config  60s · OrderDLQ · maxReceiveCount 3
+  ├─ [~] ECS OrderProcessor Worker: consume SQS            code written (@Profile worker); NO ECS service yet
+  ├─ [x] Atomic SQL inventory deduct                       ProductsRepository.deductStock
+  ├─ [ ] Failure scenarios: out-of-stock, crash, DLQ       never exercised
+  ├─ [ ] Invalidate the Redis key after a successful deduct  MISSING — step 3b of the Happy Path
   └─ [Shopify] Sidekiq worker = ECS Worker + SQS
 
 Week 4 — Event Fan-out                                   [ ] not started
@@ -304,9 +316,9 @@ Week 4 — Event Fan-out                                   [ ] not started
   ├─ [ ] Fan-out: Email failure doesn't affect Push
   └─ [Shopify] Webhook system = SNS fan-out
 
-Week 5 — Resilience                                      [ ] not started
-  ├─ [ ] DLQ: config, alarm, replay runbook
-  ├─ [ ] Idempotency: Order API + OrderProcessor
+Week 5 — Resilience                                      [~] DLQ config done, nothing else
+  ├─ [~] DLQ: config, alarm, replay runbook                config live; alarm + runbook missing
+  ├─ [~] Idempotency: Order API + OrderProcessor           processor done (PENDING guard); API key missing
   ├─ [ ] ElastiCache TTL, cache invalidation
   ├─ [ ] Visibility timeout tuning
   └─ [Shopify] Webhook retry 48h = DLQ + backoff
@@ -320,22 +332,12 @@ Week 6 — Observability & End-to-end                      [ ] not started
 
 ---
 
-## 📌 What to do next (suggested order)
+## 📌 What to do next
 
-The Order API is deployed and healthy on ECS, but only reachable from inside the VPC. Suggested order:
+**→ [`schedule.md`](./schedule.md) — the 5-Day Finish Plan (2026-08-17 → 2026-08-21).**
 
-**1. HTTP API + JWT authorizer (Week 1 finish).**
-Create an **HTTP API (v2)** — not another REST API — with a JWT authorizer (issuer `https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_mISvPDuwS`, audience the app client id) and a private integration through VPC Link `fnrzka` to the internal ALB. This is what finally makes the deployment reachable. Delete the old REST API afterwards. Don't route `/actuator/**` through it.
-
-**2. OrderProcessor consumer (Week 3 finish).**
-The missing half of Week 3: consume OrderQueue → atomic inventory deduct → update order status → publish SNS. Ship it as the **same image with a `worker` Spring profile**, not a separate repo — it needs the existing entities and repositories. No ALB, no target group; give it its own task role with `ReceiveMessage`/`DeleteMessage` instead of `SendMessage`.
-
-**3. Realign the enqueue point (do it with step 2).**
-See the drift note below — decide the message contract before writing the consumer, not after.
-
-**Then:** SNS fan-out (Week 4) → EmailQueue + Email Worker + Lambda PushSender → DLQ / idempotency (Week 5) → X-Ray / CloudWatch (Week 6).
-
-> ⚠️ Design drift to fix later: right now you enqueue at `POST /orders/{id}/ship` with status `SHIPPED`. The doc's design enqueues `{orderId}` at `POST /orders`, and the **OrderProcessor** is what deducts inventory and sets `CONFIRMED`. Re-align the flow to the Happy Path above when you build OrderProcessor.   
+Day-by-day order, the traps on each day, and the explicit list of what was cut to fit five
+days. That file is the working schedule; this one stays the architecture reference.
 
 > 🔧 **Deferred infrastructure work** (deliberate choices, not oversights):
 > - **The `priv_*` subnets aren't private.** All seven subnets share one route table with a `0.0.0.0/0 → IGW` route, so the tiering is enforced by security groups alone. Tasks therefore need `assignPublicIp=ENABLED` and `sgp-app1` has egress `443 → 0.0.0.0/0` for ECR, S3, CloudWatch Logs, Secrets Manager, and SQS. The tight fix is interface VPC endpoints (≈$100/mo) or a NAT Gateway (≈$40/mo); scoping to ECR's IPs is not possible — there is no managed prefix list for it and the addresses rotate.
