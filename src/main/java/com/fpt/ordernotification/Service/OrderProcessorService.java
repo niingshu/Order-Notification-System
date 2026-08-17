@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.fpt.ordernotification.Constant.OrderStatus;
 import com.fpt.ordernotification.Entity.OrderItems;
 import com.fpt.ordernotification.Entity.Orders;
 import com.fpt.ordernotification.Exception.InsufficientStockException;
@@ -36,7 +37,7 @@ public class OrderProcessorService {
                 .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " does not exist"));
 
         //at-least-once delivery: a redelivery must not deduct twice
-        if (!"PENDING".equals(order.getStatus())) {
+        if (!OrderStatus.PENDING.equals(order.getStatus())) {
             log.info("Order {} is already {}, skipping", orderId, order.getStatus());
             return;
         }
@@ -55,7 +56,7 @@ public class OrderProcessorService {
 
         //same transaction as the deducts, so stock and status can't disagree.
         //FAILED belongs in markFailed() -- written here, the rollback would erase it
-        order.setStatus("CONFIRMED");
+        order.setStatus(OrderStatus.CONFIRMED);
         log.info("Order {} confirmed, {} line(s) deducted", orderId, items.size());
     }
 
@@ -69,7 +70,7 @@ public class OrderProcessorService {
                 .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " does not exist"));
 
         //managed entity, so the dirty check flushes at commit -- no save() needed
-        order.setStatus("FAILED");
+        order.setStatus(OrderStatus.FAILED);
         log.warn("Order {} marked FAILED", orderId);
     }
 }

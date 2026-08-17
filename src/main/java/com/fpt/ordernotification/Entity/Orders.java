@@ -2,6 +2,7 @@ package com.fpt.ordernotification.Entity;
 
 //use the Lombok library to delete the getters, setters and constructors
 //replace with the annotations at the top of the class 
+import com.fpt.ordernotification.Constant.OrderStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -34,7 +35,7 @@ public class Orders {
     private UUID userId;
 
     @Column(name="status", length = 20, nullable = false)
-    private String status = "PENDING";
+    private String status = OrderStatus.PENDING;
 
     @Column(name="total_amount", precision = 10, scale = 2, nullable = false)
     private BigDecimal totalAmount;
