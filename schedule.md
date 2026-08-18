@@ -13,8 +13,8 @@ more than the dates. Don't start a block until the previous gate is green.
 
 | Area | State on 2026-08-18 |
 |---|---|
-| Order API on ECS | ✅ deployed, healthy, `order-api:3` behind the internal ALB |
-| `POST /orders` → SQS | ✅ enqueues `{orderId}`, returns 202 — the old `/ship` drift is fixed |
+| Order API on ECS | ⚠️ deployed and healthy, but `order-api:3` runs the image built from `8761093` (2026-08-10). **It predates every SQS commit** — no enqueue, no `spring-cloud-aws-starter-sqs`. |
+| `POST /orders` → SQS | ✅ in code — enqueues `{orderId}`, returns 202, `/ship` drift fixed. ❌ never run, and not in the deployed image. |
 | OrderProcessor code | ✅ written, compiles — **never executed** |
 | `Order-Queue` + DLQ | ✅ visibility 60s, redrive → `OrderDLQ`, `maxReceiveCount: 3` |
 | OrderProcessor on ECS | ❌ no service, no task definition, no worker task role |
@@ -73,7 +73,11 @@ curl -X POST http://localhost:8080/orders -H "Content-Type: application/json" -d
       `GetQueueAttributes`, `ChangeMessageVisibility` on `Order-Queue`, plus
       `secretsmanager:GetSecretValue` on the RDS secret.
 - [ ] Push, let CodeBuild produce the image, note the new digest.
-- [ ] Task definition `order-processor:1` — same image digest as the API,
+- [ ] **Redeploy the API too — `order-api:4`.** The running `order-api:3` is built from
+      `8761093` (2026-08-10) and predates every SQS commit, so it does not enqueue at all.
+      Point the new revision at the digest you just built. Without this the worker has
+      nothing to consume and the gate below can never go green.
+- [ ] Task definition `order-processor:1` — **the same digest** as `order-api:4`,
       `SPRING_PROFILES_ACTIVE=worker`.
 - [ ] Service `order-processor-service`, `desiredCount` 1, **no load balancer, no target group**.
 - [ ] Verify in the cloud: stop your local worker, place an order through the deployed API,
