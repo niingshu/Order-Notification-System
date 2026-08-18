@@ -334,10 +334,11 @@ Week 6 — Observability & End-to-end                      [ ] not started
 
 ## 📌 What to do next
 
-**→ [`schedule.md`](./schedule.md) — the 5-Day Finish Plan (2026-08-17 → 2026-08-21).**
+**→ [`schedule.md`](./schedule.md) — the Week 3 + 4 Finish Plan.**
 
-Day-by-day order, the traps on each day, and the explicit list of what was cut to fit five
-days. That file is the working schedule; this one stays the architecture reference.
+Four blocks with gates between them, the traps in each, and what was deferred. Current scope
+is **finishing Weeks 3 and 4 completely**; the Week 1 HTTP API and Weeks 5–6 come after.
+That file is the working schedule; this one stays the architecture reference.
 
 > 🔧 **Deferred infrastructure work** (deliberate choices, not oversights):
 > - **The `priv_*` subnets aren't private.** All seven subnets share one route table with a `0.0.0.0/0 → IGW` route, so the tiering is enforced by security groups alone. Tasks therefore need `assignPublicIp=ENABLED` and `sgp-app1` has egress `443 → 0.0.0.0/0` for ECR, S3, CloudWatch Logs, Secrets Manager, and SQS. The tight fix is interface VPC endpoints (≈$100/mo) or a NAT Gateway (≈$40/mo); scoping to ECR's IPs is not possible — there is no managed prefix list for it and the addresses rotate.
