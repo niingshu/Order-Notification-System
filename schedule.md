@@ -29,41 +29,47 @@ so you get **four** happy-path runs before it dries up — `UPDATE products SET 
 
 ## Block 1 — Prove the worker locally  ·  *Week 3*
 
-The code exists and compiles; none of it has ever executed. **Highest-risk block in the plan.**
-
-Run the API and the worker as **one process** for the first pass — it avoids the port-8080
-collision and there is nothing to learn from two terminals yet.
+Run the API and the worker as **one process** — it avoids the port-8080 collision and there
+is nothing to learn from two terminals yet.
 
 ```powershell
-.\scripts\redis-tunnel.ps1                                    # terminal 1
-.\mvnw spring-boot:run "-Dspring-boot.run.profiles=dev,worker" # terminal 2
-curl -X POST http://localhost:8080/orders -H "Content-Type: application/json" -d "@order.json"
+.\scripts\seed-dev.ps1                                          # A: seed + leaves PG* set
+.\scripts\redis-tunnel.ps1                                      # B: SSM tunnel, leave running
+.\mvnw spring-boot:run "-Dspring-boot.run.profiles=dev,worker"  # C: watch this log
+.\scripts\place-order.ps1 [happy|out-of-stock|rollback]         # D: one drill per run
 ```
 
-- [ ] **Smoke test.** Watch for `Received order <uuid> from OrderQueue`. That one line proves
-      profile activation, long-polling, IAM `ReceiveMessage`, Jackson deserialization and bean
-      wiring all at once. Then `GET /orders/{id}/status` → `CONFIRMED`, stock 10→8 and 4→3.
-- [ ] **Drill — idempotency.** Re-send the same `orderId` to the queue by hand after it is
-      `CONFIRMED`. The `PENDING` guard should skip it and stock must **not** move again.
-- [ ] **Drill — out of stock.** Order qty > stock → `FAILED`, message **deleted**, not retried.
-- [ ] **Drill — partial rollback.** Two items, where the *second* exceeds stock. Neither line
-      may be deducted. This is the only drill that proves the transaction boundary is real —
-      everything else passes even with a broken per-deduct transaction. **Do not skip it.**
-- [ ] **Drill — DLQ.** `aws sqs send-message` with an `orderId` that doesn't exist →
-      `ResourceNotFoundException` propagates → 3 receives → the message lands in `OrderDLQ`.
-- [ ] **Now** add the Redis invalidation: after `processOrder` commits, delete
-      `inventory:{productId}` for every line — *after* the transaction returns, not inside it.
-      Re-run the happy path.
+Startup in C must show `The following 2 profiles are active: "dev", "worker"` and
+`sqsListenerEndpointContainer#0 started`. Without the second line the listener does not
+exist and the queue will look empty forever.
 
-> ⚠️ Add the cache invalidation **last**, not first. Stacking new code on never-run code means
-> a failure tells you nothing about which half broke.
+- [x] **Smoke test.** `Received order <uuid> from OrderQueue` — one line proving profile
+      activation, long-polling, IAM `ReceiveMessage`, Jackson deserialization and bean wiring.
+- [x] **Drill — idempotency.** Re-send the same `orderId` after `CONFIRMED`; the `PENDING`
+      guard skips it and stock does not move again.
+- [x] **Drill — out of stock.** Webcam (stock 0) → `FAILED`, message deleted, DLQ untouched.
+- [x] **Drill — partial rollback.** Mouse + Webcam → `FAILED` with Mouse **unchanged**. The
+      only drill that proves the transaction boundary; the rest pass even with per-deduct
+      transactions.
+- [x] **Drill — DLQ.** Hand-sent message for a nonexistent `orderId` → 3 receives → `OrderDLQ`.
+- [x] **Cache eviction — deliberately not done.** `ProductCacheDto` caches id, name and price;
+      the deduct changes only `stock`. Nothing cached goes stale, so an eviction here would be
+      a no-op. Overselling is prevented by the atomic `UPDATE … WHERE stock >= :qty`, never by
+      the cache. The doc's Happy Path step 3b assumes an *inventory* cache; this is a *pricing*
+      cache, and that deviation is intentional.
+
+> 💬 Asked "cache-aside — when do you invalidate?", the answer is: we cache price and name,
+> which the deduct does not touch, so there is nothing to invalidate. If we cached stock,
+> every deduct would need an eviction — and it still would not be authoritative, because the
+> atomic SQL is what actually prevents overselling.
+>
+> 🔭 Week 5 option, not now: add `stock` to `ProductCacheDto`, reject obviously-out-of-stock
+> orders with a 400 in `OrderService` before writing anything, and evict in the worker. That
+> makes ElastiCache load-bearing instead of a pricing lookup. ~1–2 hours.
 >
 > ⚠️ Laptop and ECS share one database *and* one queue. A local worker eats real messages.
->
-> ⚠️ If the smoke test produces **silence**, that is indistinguishable from an empty queue —
-> start digging after ~30s rather than waiting.
 
-**Gate:** all five drills pass locally.
+**Gate:** all five drills pass locally. ✅ **reached 2026-08-18. Block 1 complete.**
 
 ---
 
