@@ -11,19 +11,20 @@ more than the dates. Don't start a block until the previous gate is green.
 
 ## Where you're starting from
 
-| Area | State on 2026-08-18 |
+| Area | State on 2026-08-20 |
 |---|---|
-| Order API on ECS | ⚠️ deployed and healthy, but `order-api:3` runs the image built from `8761093` (2026-08-10). **It predates every SQS commit** — no enqueue, no `spring-cloud-aws-starter-sqs`. |
-| `POST /orders` → SQS | ✅ in code — enqueues `{orderId}`, returns 202, `/ship` drift fixed. ❌ never run, and not in the deployed image. |
-| OrderProcessor code | ✅ written, compiles — **never executed** |
+| Order API on ECS | ✅ `order-api:4`, running the current image (`d443cf3`) — it enqueues |
+| `POST /orders` → SQS | ✅ enqueues `{orderId}`, returns 202 — proven locally in Block 1 |
+| OrderProcessor | ✅ all five drills passed locally 2026-08-18 |
 | `Order-Queue` + DLQ | ✅ visibility 60s, redrive → `OrderDLQ`, `maxReceiveCount: 3` |
-| OrderProcessor on ECS | ❌ no service, no task definition, no worker task role |
-| Redis invalidation in worker | ❌ missing — step 3b of the Happy Path |
-| SNS / Lambda / EmailQueue / SES | ❌ nothing exists (0 topics, 0 functions) |
+| OrderProcessor on ECS | ✅ `order-processor-service` running, worker profile confirmed in logs |
+| End-to-end in the cloud | ⏳ **not yet run** — the one open item in Block 2 |
+| SNS `OrderEvents` + `PushSender` | ✅ topic, subscription, invoke permission, handler — code written, drills not run |
+| EmailQueue / SES | ❌ nothing exists — Block 4 |
 
-Seed data: user `1111…`, Mouse `2222…` (stock 10), Keyboard `3333…` (stock 4).
-`order.json` in the repo root is a ready request body. `order.json` takes 1 Keyboard per run,
-so you get **four** happy-path runs before it dries up — `UPDATE products SET stock = 10;` to reset.
+Seed data (`.\scripts\seed-dev.ps1`, upserts so re-running resets stock): user `1111…`,
+Mouse `2222…` 100, Keyboard `3333…` 50, Monitor `4444…` 1, Webcam `5555…` 0. Request bodies
+in the repo root: `order.json`, `order-out-of-stock.json`, `order-rollback.json`.
 
 ---
 
@@ -75,47 +76,94 @@ exist and the queue will look empty forever.
 
 ## Block 2 — Deploy the worker to ECS  ·  *Week 3 done*
 
-- [ ] New task role `ecs-orderprocessor-task`: `ReceiveMessage`, `DeleteMessage`,
-      `GetQueueAttributes`, `ChangeMessageVisibility` on `Order-Queue`, plus
-      `secretsmanager:GetSecretValue` on the RDS secret.
-- [ ] Push, let CodeBuild produce the image, note the new digest.
-- [ ] **Redeploy the API too — `order-api:4`.** The running `order-api:3` is built from
-      `8761093` (2026-08-10) and predates every SQS commit, so it does not enqueue at all.
-      Point the new revision at the digest you just built. Without this the worker has
-      nothing to consume and the gate below can never go green.
-- [ ] Task definition `order-processor:1` — **the same digest** as `order-api:4`,
-      `SPRING_PROFILES_ACTIVE=worker`.
-- [ ] Service `order-processor-service`, `desiredCount` 1, **no load balancer, no target group**.
-- [ ] Verify in the cloud: stop your local worker, place an order through the deployed API,
-      watch the ECS log group confirm it.
+Everything is built and deployed. **The end-to-end run has not happened yet** — that is the
+only thing standing between here and Week 3 being done.
 
-> ⚠️ `ChangeMessageVisibility` is the one people omit — the Spring Cloud AWS listener extends
-> visibility while working, and without it the failure reads like an empty queue.
->
-> ⚠️ No ALB means **no health check**. A crash-looping worker is completely silent. Watch the
-> log group for the first few minutes after the deploy.
->
-> ⚠️ Keep the ECS worker at `desiredCount=0` whenever you are running a worker on the laptop,
-> or the two compete for the same messages.
+- [x] Task role `ecs-orderprocessor-task` + policy `ecs-orderprocessor-sqs`: `ReceiveMessage`,
+      `DeleteMessage`, `GetQueueAttributes`, `ChangeMessageVisibility` on `Order-Queue`, plus
+      `secretsmanager:GetSecretValue` on the RDS secret. No `SendMessage` — it only consumes.
+- [x] Pushed `d443cf3`; CodeBuild run by hand →
+      `sha256:281dabd403c1166401b135f61c298ae8b955b3719cf3876103a6dc43716e900e`.
+- [x] Log group `/ecs/order-processor` created **before** the service.
+- [x] `order-api:4` — same task definition as `:3`, repointed at the new digest. The old `:3`
+      ran the 2026-08-10 image and could not enqueue at all.
+- [x] `order-processor:1` — same digest, `SPRING_PROFILES_ACTIVE=worker`, no port mappings.
+- [x] `order-processor-service` · `desiredCount` 1 · no load balancer, no target group.
+      Confirmed healthy in `/ecs/order-processor`:
+      `The following 1 profile is active: "worker"` and `sqsListenerEndpointContainer#0 started`,
+      with Secrets Manager and Hikari both connecting — which proves the task role works.
+- [ ] **Not done — the actual verification.** Run the producer locally with the **`dev` profile
+      only** so the laptop enqueues and ECS consumes:
 
-**Gate:** an order placed against the deployed API reaches `CONFIRMED` with no laptop involved.
-**Week 3 is now complete.**
+      .\scripts\redis-tunnel.ps1                              # B
+      .\mvnw spring-boot:run "-Dspring-boot.run.profiles=dev" # C — no ",worker"
+      .\scripts\place-order.ps1                               # D
+
+      C must show `1 profile is active: "dev"` and **no** `sqsListenerEndpointContainer` line —
+      that absence is what hands the message to ECS. Then watch `/ecs/order-processor` for
+      `Received order … from OrderQueue` → `confirmed, 2 line(s) deducted`.
+
+> ⚠️ **The gate cannot be run the way it was originally written.** The ALB is internal and the
+> HTTP API is deferred, so nothing outside the VPC can reach the deployed `POST /orders`.
+> Enqueueing from a local `dev`-only producer proves the same thing: the *consumer* half runs
+> entirely in the cloud, which is what Block 2 is about. The producer being local is incidental.
+>
+> ⚠️ Run **no** local worker during this. Two consumers race for the same message and you will
+> not know which one did the work. Either drop `,worker` locally (above) or set the ECS service
+> to `desiredCount=0` — never both consuming at once.
+>
+> ⚠️ No ALB means **no health check**. A crash-looping worker is completely silent; the log
+> group is the only window into it.
+
+**Gate:** an order reaches `CONFIRMED` with the *consumer* entirely in ECS. **Not yet run.**
 
 ---
 
 ## Block 3 — SNS + Lambda PushSender  ·  *Week 4, half*
 
-- [ ] Create SNS topic `OrderEvents`.
-- [ ] Publish from the **listener**, after `processOrder` / `markFailed` return — the same
+Everything is built and wired. **Nothing has been run end to end yet** — the drills and the
+deploy are all that is left.
+
+- [x] SNS topic `OrderEvents` — `arn:aws:sns:ap-northeast-1:246168591341:OrderEvents`.
+- [x] **Lambda `PushSender`** (Python 3.14, console editor) subscribed to the topic. It logs
+      the notification to CloudWatch — no FCM/APNs, no mobile app. The **Lambda console's
+      Add trigger** created both the subscription *and* the `lambda:InvokeFunction` resource
+      policy. Subscribing from the SNS side can leave that permission missing, and SNS then
+      drops every delivery with `AccessDenied` while the topic still looks correctly wired.
+- [x] `sns:Publish` on the worker task role — its own policy `ecs-orderprocessor-sns`, scoped
+      to the topic ARN, attached alongside `ecs-orderprocessor-sqs`.
+- [x] Publish from the **listener**, after `processOrder` / `markFailed` return — the same
       after-the-commit rule the controller already follows for the enqueue. Publishing inside
       `processOrder` means a rollback can emit `ORDER_CONFIRMED` for an order that never was.
-- [ ] `ORDER_CONFIRMED` on success, `ORDER_FAILED` on insufficient stock. Put the event type in
-      a **message attribute**, not just the body — filter policies can only read attributes.
-- [ ] **Lambda PushSender** (Python, console editor is fine) subscribed to the topic. It logs
-      the notification to CloudWatch — no FCM/APNs, no mobile app.
-- [ ] Add `sns:Publish` to the worker task role. Rebuild → new task def revision → redeploy.
+- [x] `ORDER_CONFIRMED` / `ORDER_FAILED` in a **message attribute** as well as the body —
+      filter policies can only read attributes. Derived as `"ORDER_" + status`, so the event
+      type cannot drift from the status that was persisted.
+- [x] `processOrder` returns `String` instead of `void`. **The easiest thing here to miss:** it
+      returns normally both when it confirms an order *and* when it skips a non-`PENDING` one,
+      so with `void` a redelivered `FAILED` order publishes `ORDER_CONFIRMED`. The listener now
+      publishes what the row actually says.
+- [ ] **Run the drills locally** (`dev,worker`): happy → `ORDER_CONFIRMED`, out-of-stock →
+      `ORDER_FAILED`, in the app log *and* in `/aws/lambda/PushSender`.
+- [ ] Rebuild → new `order-processor` task def revision → redeploy.
 
-**Gate:** placing an order produces a CloudWatch log line from the Lambda.
+> ⚠️ Scale `order-processor-service` to `desiredCount 0` before testing locally, or the ECS
+> task races the laptop for the message and the publish line lands in `/ecs/order-processor`
+> instead of your terminal.
+>
+> 💬 A failed publish is caught and logged, not rethrown. The status write has already
+> committed, so failing the message would DLQ an order that processed correctly — the DLQ
+> would be lying about what is broken. The cost is that a lost notification is invisible.
+> Asked how to make "commit and notify" atomic, the answer is a **transactional outbox**:
+> write the event to a table inside the same transaction, and let a poller publish it.
+>
+> 🔭 The publish side uses `dataType` / `stringValue`; the Lambda reads `Type` / `Value`.
+> Same data — SNS renames the fields when it builds the envelope.
+
+**Correction to the original plan:** attaching `sns:Publish` needed **no** redeploy. IAM
+policies are evaluated per API call, so it took effect on the running task immediately. The
+rebuild is owed for the *code* change — a separate thing that happens to land at the same time.
+
+**Gate:** placing an order produces a CloudWatch log line from the Lambda. **Not yet run.**
 
 ---
 
