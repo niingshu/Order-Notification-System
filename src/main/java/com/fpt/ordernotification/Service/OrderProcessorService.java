@@ -30,8 +30,10 @@ public class OrderProcessorService {
         this.productsRepository = productsRepository;
     }
 
+    //returns the status the order ended on. void would make "confirmed it" and "skipped it,
+    //it was already FAILED" indistinguishable to the caller, which then publishes the wrong event
     @Transactional
-    public void processOrder(UUID orderId) {
+    public String processOrder(UUID orderId) {
         //the row lock serialises two workers racing on the same order
         Orders order = ordersRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order " + orderId + " does not exist"));
@@ -39,7 +41,7 @@ public class OrderProcessorService {
         //at-least-once delivery: a redelivery must not deduct twice
         if (!OrderStatus.PENDING.equals(order.getStatus())) {
             log.info("Order {} is already {}, skipping", orderId, order.getStatus());
-            return;
+            return order.getStatus();
         }
 
         //Orders has no @OneToMany, so the lines need their own repository
@@ -58,6 +60,7 @@ public class OrderProcessorService {
         //FAILED belongs in markFailed() -- written here, the rollback would erase it
         order.setStatus(OrderStatus.CONFIRMED);
         log.info("Order {} confirmed, {} line(s) deducted", orderId, items.size());
+        return OrderStatus.CONFIRMED;
     }
 
     @Transactional

@@ -71,6 +71,10 @@
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>sqs</artifactId>
 		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>sns</artifactId>
+		</dependency>
 		<!-- Flyway Core Migration library-->
 		<dependency>
 			<groupId>org.flywaydb</groupId>
@@ -116,6 +120,12 @@
 		 <dependency>
 			<groupId>io.awspring.cloud</groupId>
 			<artifactId>spring-cloud-aws-starter-sqs</artifactId>
+		</dependency>
+
+		<!-- Add starter for sns (snstemplate) -->
+		 <dependency>
+			<groupId>io.awspring.cloud</groupId>
+			<artifactId>spring-cloud-aws-starter-sns</artifactId>
 		</dependency>
 		
 	</dependencies>
